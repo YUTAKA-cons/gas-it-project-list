@@ -1,0 +1,946 @@
+<script>
+// Data State
+let allProjects = [];
+let allBPs = [];
+
+// Current State
+let currentProject = null;
+
+// Navigate to other pages safely
+window.navigateTo = function(page) {
+    // Navigation is handled via SPA logic now
+    console.log("navigateTo called but we use SPA now: " + page);
+};
+let editingEffects = []; // モーダル内で編集中の定量効果
+
+// Utilities
+const formatNum = (num) => {
+    if (num === null || num === undefined || num === '') return '';
+    return Number(num).toLocaleString('ja-JP');
+};
+const parseNum = (str) => {
+    if (!str) return 0;
+    return Number(str.toString().replace(/,/g, '')) || 0;
+};
+
+// 契約方式の選択肢作成ヘルパー関数
+function getContractOptions(selected) {
+    const types = ['内製', '準委任', '派遣', '請負'];
+    return types.map(t => `<option value="${t}" ${t === selected ? 'selected' : ''}>${t}</option>`).join('');
+}
+
+// DOM Elements
+const navItems = document.querySelectorAll('#nav-menu li');
+const pages = document.querySelectorAll('.page');
+const pageTitle = document.getElementById('page-title');
+const navDetail = document.getElementById('nav-detail');
+const btnNewProject = document.getElementById('btn-new-project');
+
+const dateFields = [
+    { id: 'dt-plan-start', tlId: 'tl-plan-start' },
+    { id: 'dt-dev-approval', tlId: 'tl-dev-approval' },
+    { id: 'dt-dev-start', tlId: 'tl-dev-start' },
+    { id: 'dt-release', tlId: 'tl-release' },
+    { id: 'dt-depreciation', tlId: 'tl-depreciation' }
+];
+
+// Navigation Logic (SPA Routing)
+navItems.forEach(item => {
+    item.addEventListener('click', (e) => {
+        const targetId = item.getAttribute('data-target');
+        
+        if (targetId) {
+            e.preventDefault();
+            navItems.forEach(nav => nav.classList.remove('active'));
+            item.classList.add('active');
+            
+            if (pages.length > 0) {
+                pages.forEach(page => page.classList.remove('active'));
+                const targetPage = document.getElementById(targetId);
+                if (targetPage) targetPage.classList.add('active');
+            }
+            
+            if (pageTitle) pageTitle.textContent = item.querySelector('span').textContent;
+            
+            if (targetId === 'page-list') {
+                if (btnNewProject) btnNewProject.style.display = 'inline-flex';
+                if (navDetail) navDetail.style.display = 'none';
+            } else {
+                if (btnNewProject) btnNewProject.style.display = 'none';
+                if (navDetail && targetId !== 'page-detail') navDetail.style.display = 'none';
+            }
+            
+            if (targetId === 'page-dashboard') {
+                if (typeof initDashboard === 'function') initDashboard();
+            }
+            
+            // Close mobile menu if open
+            const sidebar = document.querySelector('.sidebar');
+            const overlay = document.getElementById('sidebar-overlay');
+            if (sidebar) sidebar.classList.remove('show');
+            if (overlay) overlay.classList.remove('show');
+        }
+    });
+});
+
+// Sidebar Toggle
+const btnMenu = document.getElementById('btn-menu');
+const sidebar = document.querySelector('.sidebar');
+const overlay = document.getElementById('sidebar-overlay');
+
+if (btnMenu && sidebar) {
+    btnMenu.addEventListener('click', () => {
+        sidebar.classList.toggle('show');
+        if (overlay) overlay.classList.toggle('show');
+    });
+}
+
+if (overlay && sidebar) {
+    overlay.addEventListener('click', () => {
+        sidebar.classList.remove('show');
+        overlay.classList.remove('show');
+    });
+}
+
+// Render Project List
+function renderProjectList() {
+    const tbody = document.querySelector('#table-list tbody');
+    tbody.innerHTML = '';
+    
+    allProjects.forEach(prj => {
+        const tr = document.createElement('tr');
+        tr.innerHTML = `
+            <td>${prj.no}</td>
+            <td class="font-medium">${prj.name}</td>
+            <td><span class="badge status-${prj.status}">${prj.status}</span></td>
+            <td>${prj.owner}</td>
+            <td>${prj.generalPm || '-'}</td>
+            <td>${prj.planPerson}</td>
+            <td>${prj.devPerson}</td>
+            <td>${prj.release || '-'}</td>
+            <td>
+                <button class="btn btn-icon btn-sm" onclick="openDetail('${prj.no}')" title="詳細編集">
+                    <i class="fa-solid fa-pen-to-square"></i>
+                </button>
+            </td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+// Update Timeline UI
+function updateTimeline() {
+    const today = new Date();
+
+    dateFields.forEach((field, index) => {
+        const inputElem = document.getElementById(field.id);
+        const inputVal = inputElem.value;
+        const tlItem = document.getElementById(field.tlId);
+        
+        tlItem.classList.remove('active', 'completed');
+        
+        if (inputVal) {
+            const itemDate = new Date(inputVal);
+            if (itemDate <= today) {
+                tlItem.classList.add('completed');
+            } else {
+                tlItem.classList.add('active');
+            }
+        }
+
+        if (index > 0) {
+            const prevField = dateFields[index - 1];
+            const prevInputVal = document.getElementById(prevField.id).value;
+            const line = tlItem.previousElementSibling; 
+            
+            if (line && line.classList.contains('timeline-line')) {
+                if (prevInputVal && inputVal) {
+                    line.classList.add('active');
+                } else {
+                    line.classList.remove('active');
+                }
+            }
+        }
+    });
+}
+
+// Render Sub Tables & Effect Summary
+function renderSubTables(project) {
+    if (!project) return;
+    
+    // 1. Investments
+    const tbodyInv = document.querySelector('#table-investments tbody');
+    tbodyInv.innerHTML = '';
+    let totalCapex = 0, totalInit = 0, totalRun = 0;
+
+    (project.investments || []).forEach((inv, idx) => {
+        totalCapex += parseNum(inv.capex);
+        totalInit += parseNum(inv.initCost);
+        totalRun += parseNum(inv.runCost);
+
+        tbodyInv.innerHTML += `
+            <tr>
+                <td><input type="text" value="${inv.code}" class="w-full bg-transparent border-0 outline-none inv-input" data-idx="${idx}" data-prop="code"></td>
+                <td><input type="text" value="${formatNum(inv.capex)}" class="w-full bg-transparent border-0 outline-none text-right inv-input" data-idx="${idx}" data-prop="capex"></td>
+                <td><input type="text" value="${formatNum(inv.initCost)}" class="w-full bg-transparent border-0 outline-none text-right inv-input" data-idx="${idx}" data-prop="initCost"></td>
+                <td><input type="text" value="${formatNum(inv.runCost)}" class="w-full bg-transparent border-0 outline-none text-right inv-input" data-idx="${idx}" data-prop="runCost"></td>
+                <td class="text-center"><button type="button" class="btn btn-icon btn-sm btn-del-inv" data-idx="${idx}"><i class="fa-solid fa-trash text-muted"></i></button></td>
+            </tr>
+        `;
+    });
+    document.getElementById('total-inv-capex').textContent = formatNum(totalCapex);
+    document.getElementById('total-inv-init').textContent = formatNum(totalInit);
+    document.getElementById('total-inv-run').textContent = formatNum(totalRun);
+
+    // 2. Monthly Costs (Grouped by BP)
+    const tbodyMon = document.querySelector('#table-monthly-costs tbody');
+    tbodyMon.innerHTML = '';
+    
+    const groups = {};
+    (project.monthlyCosts || []).forEach((mc, idx) => {
+        if (!groups[mc.bpName]) groups[mc.bpName] = { budget: 0, prospect: 0, actual: 0, items: [] };
+        groups[mc.bpName].items.push({ ...mc, originalIdx: idx });
+        groups[mc.bpName].budget += parseNum(mc.budget);
+        groups[mc.bpName].prospect += parseNum(mc.prospect);
+        groups[mc.bpName].actual += parseNum(mc.actual);
+    });
+
+    let grandBudget = 0, grandProspect = 0, grandActual = 0;
+
+    Object.keys(groups).forEach(bpName => {
+        const subBudget = groups[bpName].budget;
+        const subProspect = groups[bpName].prospect;
+        const subActual = groups[bpName].actual;
+        const items = groups[bpName].items;
+
+        grandBudget += subBudget;
+        grandProspect += subProspect;
+        grandActual += subActual;
+
+        tbodyMon.innerHTML += `
+            <tr class="group-header">
+                <td><i class="fa-solid fa-building mr-2"></i> ${bpName}</td>
+                <td></td>
+                <td class="text-right">${formatNum(subBudget)}</td>
+                <td class="text-right">${formatNum(subProspect)}</td>
+                <td class="text-right">${formatNum(subActual)}</td>
+                <td class="text-center">
+                    <button type="button" class="btn btn-icon btn-sm bg-white btn-add-bp-month" data-bp="${bpName}" title="月追加"><i class="fa-solid fa-plus"></i></button>
+                    <button type="button" class="btn btn-icon btn-sm bg-white btn-del-bp-group" data-bp="${bpName}" title="支払先削除"><i class="fa-solid fa-trash text-muted"></i></button>
+                </td>
+            </tr>
+        `;
+
+        items.forEach((mc, i) => {
+            const idx = mc.originalIdx;
+            tbodyMon.innerHTML += `
+                <tr class="group-row">
+                    <td><input type="month" value="${mc.yyyymm}" class="w-full bg-transparent border-0 outline-none mon-input" data-idx="${idx}" data-prop="yyyymm"></td>
+                    <td>
+                        <select class="w-full bg-transparent border-0 outline-none mon-input" data-idx="${idx}" data-prop="contractType">
+                            <option value="">-</option>
+                            ${getContractOptions(mc.contractType)}
+                        </select>
+                    </td>
+                    <td><input type="text" value="${formatNum(mc.budget)}" class="w-full bg-transparent border-0 outline-none text-right mon-input" data-idx="${idx}" data-prop="budget"></td>
+                    <td><input type="text" value="${formatNum(mc.prospect)}" class="w-full bg-transparent border-0 outline-none text-right mon-input" data-idx="${idx}" data-prop="prospect"></td>
+                    <td><input type="text" value="${formatNum(mc.actual)}" class="w-full bg-transparent border-0 outline-none text-right mon-input" data-idx="${idx}" data-prop="actual"></td>
+                    <td class="text-center w-12"><button type="button" class="btn btn-icon btn-sm border-0 btn-del-mon" data-idx="${idx}"><i class="fa-solid fa-trash text-muted"></i></button></td>
+                </tr>
+            `;
+        });
+    });
+
+    document.getElementById('total-monthly-budget').textContent = formatNum(grandBudget);
+    document.getElementById('total-monthly-prospect').textContent = formatNum(grandProspect);
+    document.getElementById('total-monthly-actual').textContent = formatNum(grandActual);
+
+    // 3. Effect Summary
+    renderEffectSummary(project);
+    
+    // 4. Bind Input Events for Sub Tables
+    bindSubTableEvents();
+}
+
+function bindSubTableEvents() {
+    // 投資明細入力
+    document.querySelectorAll('.inv-input').forEach(input => {
+        input.addEventListener('change', (e) => {
+            if (!currentProject) return;
+            const idx = e.target.getAttribute('data-idx');
+            const prop = e.target.getAttribute('data-prop');
+            let val = e.target.value;
+            if (prop !== 'code') {
+                val = parseNum(val);
+                e.target.value = formatNum(val);
+            }
+            currentProject.investments[idx][prop] = val;
+            renderSubTables(currentProject); // 再計算・再描画
+        });
+    });
+    
+    // 投資明細削除
+    document.querySelectorAll('.btn-del-inv').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            if (!currentProject) return;
+            const idx = e.currentTarget.getAttribute('data-idx');
+            currentProject.investments.splice(idx, 1);
+            renderSubTables(currentProject);
+        });
+    });
+    
+    // 月別費用入力
+    document.querySelectorAll('.mon-input').forEach(input => {
+        input.addEventListener('change', (e) => {
+            if (!currentProject) return;
+            const idx = e.target.getAttribute('data-idx');
+            const prop = e.target.getAttribute('data-prop');
+            let val = e.target.value;
+            if (prop === 'budget' || prop === 'prospect' || prop === 'actual') {
+                val = parseNum(val);
+                e.target.value = formatNum(val);
+            }
+            currentProject.monthlyCosts[idx][prop] = val;
+            renderSubTables(currentProject); // 再計算・再描画
+        });
+    });
+    // 月別費用 月追加 (特定のBP)
+    document.querySelectorAll('.btn-add-bp-month').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            if (!currentProject) return;
+            const bpName = e.currentTarget.getAttribute('data-bp');
+            // 同じBPの一番下の月を取得して翌月にするなど工夫できるが、シンプルに空データ追加
+            let nextMonth = '';
+            const bpCosts = currentProject.monthlyCosts.filter(m => m.bpName === bpName);
+            if (bpCosts.length > 0) {
+                const lastYm = bpCosts[bpCosts.length - 1].yyyymm; // e.g. "2023-08"
+                if (lastYm) {
+                    let date = new Date(lastYm + '-01');
+                    date.setMonth(date.getMonth() + 1);
+                    nextMonth = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}`;
+                }
+            }
+            
+            // 直前の契約方式を引き継ぐ
+            let lastContract = '';
+            if (bpCosts.length > 0) {
+                lastContract = bpCosts[bpCosts.length - 1].contractType || '';
+            }
+
+            currentProject.monthlyCosts.push({
+                yyyymm: nextMonth,
+                bpName: bpName,
+                contractType: lastContract,
+                budget: 0, prospect: 0, actual: 0
+            });
+            renderSubTables(currentProject);
+        });
+    });
+    
+    // 月別費用 行削除
+    document.querySelectorAll('.btn-del-mon').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            if (!currentProject) return;
+            const idx = e.currentTarget.getAttribute('data-idx');
+            currentProject.monthlyCosts.splice(idx, 1);
+            renderSubTables(currentProject);
+        });
+    });
+    
+    // 月別費用 グループ（支払先）削除
+    document.querySelectorAll('.btn-del-bp-group').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            if (!currentProject) return;
+            const bpName = e.currentTarget.getAttribute('data-bp');
+            if (confirm(`支払先「${bpName}」の月別費用をすべて削除しますか？`)) {
+                currentProject.monthlyCosts = currentProject.monthlyCosts.filter(m => m.bpName !== bpName);
+                renderSubTables(currentProject);
+            }
+        });
+    });
+
+}
+
+function renderEffectSummary(project) {
+    let sum = {
+        planProfit: 0, expProfit: 0, actProfit: 0,
+        planCost: 0, expCost: 0, actCost: 0,
+        planLoss: 0, expLoss: 0, actLoss: 0
+    };
+
+    (project.quantitativeEffects || []).forEach(ef => {
+        sum.planProfit += parseNum(ef.planProfit);
+        sum.expProfit += parseNum(ef.expProfit);
+        sum.actProfit += parseNum(ef.actProfit);
+        sum.planCost += parseNum(ef.planCost);
+        sum.expCost += parseNum(ef.expCost);
+        sum.actCost += parseNum(ef.actCost);
+        sum.planLoss += parseNum(ef.planLoss);
+        sum.expLoss += parseNum(ef.expLoss);
+        sum.actLoss += parseNum(ef.actLoss);
+    });
+
+    document.getElementById('sum-plan-profit').textContent = formatNum(sum.planProfit);
+    document.getElementById('sum-exp-profit').textContent = formatNum(sum.expProfit);
+    document.getElementById('sum-act-profit').textContent = formatNum(sum.actProfit);
+    document.getElementById('sum-plan-cost').textContent = formatNum(sum.planCost);
+    document.getElementById('sum-exp-cost').textContent = formatNum(sum.expCost);
+    document.getElementById('sum-act-cost').textContent = formatNum(sum.actCost);
+    document.getElementById('sum-plan-loss').textContent = formatNum(sum.planLoss);
+    document.getElementById('sum-exp-loss').textContent = formatNum(sum.expLoss);
+    document.getElementById('sum-act-loss').textContent = formatNum(sum.actLoss);
+}
+
+// Open Detail Page (Empty template if no projectNo is passed)
+window.openDetail = function(projectNo = null) {
+    if (projectNo) {
+        currentProject = allProjects.find(p => p.no === projectNo);
+        if (!currentProject) return;
+        
+        // 詳細データ（サブテーブル）を取得
+        google.script.run
+            .withSuccessHandler((detail) => {
+                if (detail) {
+                    currentProject.monthlyCosts = detail.monthlyCosts || [];
+                    currentProject.investments = detail.investments || [];
+                    currentProject.quantitativeEffects = detail.quantitativeEffects || [];
+                }
+                renderDetailPage(projectNo);
+            })
+            .withFailureHandler(() => {
+                alert('詳細データの取得に失敗しました。');
+            })
+            .getProjectDetail(projectNo);
+            
+    } else {
+        // Create an empty template for new project
+        currentProject = {
+            no: '',
+            name: '',
+            summary: '',
+            status: '企画中',
+            investTarget: '',
+            effectTarget: '',
+            investClass: '',
+            costCode: '',
+            approvalNo: '',
+            owner: '',
+            generalPm: '',
+            planHq: '',
+            planDep: '',
+            planSec: '',
+            planPerson: '',
+            devHq: '',
+            devDep: '',
+            devSec: '',
+            devPerson: '',
+            newOrMod: '新規',
+            planStart: '',
+            devApproval: '',
+            devStart: '',
+            release: '',
+            depreciation: '',
+            qualityEffect: '',
+            quantitativeEffects: [],
+            investments: [],
+            monthlyCosts: []
+        };
+        renderDetailPage(null);
+    }
+};
+
+function renderDetailPage(projectNo) {
+    if (!currentProject) return;
+    
+    // Basic Info
+    document.getElementById('dt-no').value = currentProject.no;
+    document.getElementById('dt-name').value = currentProject.name;
+    document.getElementById('dt-status').value = currentProject.status;
+    document.getElementById('dt-new-or-mod').value = currentProject.newOrMod;
+    document.getElementById('dt-invest-class').value = currentProject.investClass;
+    document.getElementById('dt-invest-target').value = currentProject.investTarget;
+    document.getElementById('dt-effect-target').value = currentProject.effectTarget;
+    document.getElementById('dt-summary').value = currentProject.summary;
+    
+    // Cost Code & Approval No (Moved to Right Column)
+    document.getElementById('dt-cost-code').value = currentProject.costCode;
+    document.getElementById('dt-approval-no').value = currentProject.approvalNo || '';
+    
+    // PM Info / Members
+    document.getElementById('dt-owner').value = currentProject.owner;
+    document.getElementById('dt-general-pm').value = currentProject.generalPm;
+    document.getElementById('dt-plan-person').value = currentProject.planPerson;
+    document.getElementById('dt-dev-person').value = currentProject.devPerson;
+    
+    // Schedule (Timeline)
+    document.getElementById('dt-plan-start').value = currentProject.planStart;
+    document.getElementById('dt-dev-approval').value = currentProject.devApproval;
+    document.getElementById('dt-dev-start').value = currentProject.devStart;
+    document.getElementById('dt-release').value = currentProject.release;
+    document.getElementById('dt-depreciation').value = currentProject.depreciation;
+    
+    // Quality Effect
+    document.getElementById('dt-quality-effect').value = currentProject.qualityEffect;
+    
+    updateTimeline();
+    renderSubTables(currentProject);
+    
+    pageTitle.textContent = projectNo ? '案件詳細' : '新規案件';
+    navDetail.style.display = 'flex';
+    navDetail.click();
+}
+
+// Modal Logic for Quantitative Effects
+const modalEffect = document.getElementById('modal-effect');
+
+function openEffectModal() {
+    if (!currentProject) return;
+    
+    // Deep copy for editing
+    editingEffects = JSON.parse(JSON.stringify(currentProject.quantitativeEffects || []));
+    renderEffectModalTable();
+    modalEffect.classList.add('active');
+}
+
+function closeEffectModal() {
+    modalEffect.classList.remove('active');
+}
+
+function renderEffectModalTable() {
+    const tbody = document.querySelector('#table-effects tbody');
+    tbody.innerHTML = '';
+    
+    editingEffects.forEach((ef, index) => {
+        // Profit Row
+        let trProfit = document.createElement('tr');
+        trProfit.innerHTML = `
+            <td rowspan="3" style="vertical-align: top; padding-top: 16px;">
+                <input type="text" value="${ef.year}" data-idx="${index}" data-prop="year" class="compact-input w-20 text-center effect-input" placeholder="yyyy">
+            </td>
+            <td>利益増</td>
+            <td><input type="text" value="${formatNum(ef.planProfit)}" data-idx="${index}" data-prop="planProfit" class="compact-input text-right effect-input"></td>
+            <td><input type="text" value="${formatNum(ef.expProfit)}" data-idx="${index}" data-prop="expProfit" class="compact-input text-right effect-input"></td>
+            <td><input type="text" value="${formatNum(ef.actProfit)}" data-idx="${index}" data-prop="actProfit" class="compact-input text-right effect-input"></td>
+            <td rowspan="3" style="vertical-align: top; padding-top: 12px; text-align: center;">
+                <button class="btn btn-icon btn-sm btn-del-effect" data-idx="${index}"><i class="fa-solid fa-trash text-muted"></i></button>
+            </td>
+        `;
+        // Cost Row
+        let trCost = document.createElement('tr');
+        trCost.innerHTML = `
+            <td>コスト削減</td>
+            <td><input type="text" value="${formatNum(ef.planCost)}" data-idx="${index}" data-prop="planCost" class="compact-input text-right effect-input"></td>
+            <td><input type="text" value="${formatNum(ef.expCost)}" data-idx="${index}" data-prop="expCost" class="compact-input text-right effect-input"></td>
+            <td><input type="text" value="${formatNum(ef.actCost)}" data-idx="${index}" data-prop="actCost" class="compact-input text-right effect-input"></td>
+        `;
+        // Loss Row
+        let trLoss = document.createElement('tr');
+        trLoss.innerHTML = `
+            <td>遺失利益</td>
+            <td><input type="text" value="${formatNum(ef.planLoss)}" data-idx="${index}" data-prop="planLoss" class="compact-input text-right effect-input"></td>
+            <td><input type="text" value="${formatNum(ef.expLoss)}" data-idx="${index}" data-prop="expLoss" class="compact-input text-right effect-input"></td>
+            <td><input type="text" value="${formatNum(ef.actLoss)}" data-idx="${index}" data-prop="actLoss" class="compact-input text-right effect-input"></td>
+        `;
+        
+        tbody.appendChild(trProfit);
+        tbody.appendChild(trCost);
+        tbody.appendChild(trLoss);
+    });
+
+    // Binding delete buttons
+    document.querySelectorAll('.btn-del-effect').forEach(btn => {
+        btn.addEventListener('click', (e) => {
+            const idx = e.currentTarget.getAttribute('data-idx');
+            editingEffects.splice(idx, 1);
+            renderEffectModalTable();
+        });
+    });
+
+    // Binding inputs to update data model
+    document.querySelectorAll('.effect-input').forEach(input => {
+        input.addEventListener('change', (e) => {
+            const idx = e.target.getAttribute('data-idx');
+            const prop = e.target.getAttribute('data-prop');
+            let val = e.target.value;
+            if (prop !== 'year') {
+                val = parseNum(val);
+                e.target.value = formatNum(val); // Re-format on blur
+            }
+            editingEffects[idx][prop] = val;
+        });
+    });
+}
+
+function addEffectYear() {
+    let nextYear = new Date().getFullYear().toString();
+    if (editingEffects.length > 0) {
+        let lastYear = editingEffects[editingEffects.length - 1].year;
+        if (!isNaN(lastYear)) {
+            nextYear = (parseInt(lastYear) + 1).toString();
+        }
+    }
+
+    editingEffects.push({
+        year: nextYear,
+        planProfit: 0, expProfit: 0, actProfit: 0,
+        planCost: 0, expCost: 0, actCost: 0,
+        planLoss: 0, expLoss: 0, actLoss: 0
+    });
+    renderEffectModalTable();
+}
+
+function saveEffects() {
+    if (currentProject) {
+        currentProject.quantitativeEffects = JSON.parse(JSON.stringify(editingEffects));
+        renderEffectSummary(currentProject);
+    }
+    closeEffectModal();
+}
+
+// Render BP List
+function renderBPList() {
+    const tbody = document.querySelector('#table-bp tbody');
+    if (!tbody) return;
+    tbody.innerHTML = '';
+    
+    allBPs.forEach(bp => {
+        const isDeleted = bp.delDate !== '';
+        const tr = document.createElement('tr');
+        if(isDeleted) {
+            tr.style.opacity = '0.5';
+        }
+        
+        let actionsHtml = '';
+        if (isDeleted) {
+            actionsHtml = `
+                <button class="btn btn-icon btn-sm text-muted" disabled title="復元してから編集してください" style="opacity: 0.5; cursor: not-allowed;">
+                    <i class="fa-solid fa-pen"></i>
+                </button>
+                <button class="btn btn-icon btn-sm" style="color: #10b981;" onclick="restoreBP('${bp.id}')" title="戻す">
+                    <i class="fa-solid fa-rotate-left"></i>
+                </button>
+            `;
+        } else {
+            actionsHtml = `
+                <button class="btn btn-icon btn-sm" onclick="editBP('${bp.id}', this)" title="編集">
+                    <i class="fa-solid fa-pen"></i>
+                </button>
+                <button class="btn btn-icon btn-sm" style="color: #ef4444;" onclick="deleteBP('${bp.id}')" title="削除">
+                    <i class="fa-solid fa-trash"></i>
+                </button>
+            `;
+        }
+        
+        tr.innerHTML = `
+            <td>${bp.id}</td>
+            <td class="font-medium ${isDeleted ? 'line-through text-muted' : ''}">${bp.name}</td>
+            <td>${bp.addDate}</td>
+            <td>${bp.delDate || '-'}</td>
+            <td>${actionsHtml}</td>
+        `;
+        tbody.appendChild(tr);
+    });
+}
+
+function saveBPsToServer() {
+    if (typeof google !== 'undefined') {
+        google.script.run
+            .withSuccessHandler(() => {
+                renderBPList();
+                populateBPSelect();
+                alert('支払先マスタを更新しました');
+            })
+            .saveBPs(allBPs);
+    } else {
+        renderBPList();
+        populateBPSelect();
+    }
+}
+
+window.editBP = function(id, btnElement) {
+    const bp = allBPs.find(b => b.id === id);
+    if (!bp) return;
+    
+    const tr = btnElement.closest('tr');
+    const nameTd = tr.children[1];
+    const actionTd = tr.children[4];
+    
+    const currentName = bp.name;
+    nameTd.innerHTML = `<input type="text" id="edit-bp-${id}" class="timeline-input" style="width: 100%; padding: 6px; border: 1px solid var(--primary); border-radius: 4px; background: white;" value="${currentName}">`;
+    
+    actionTd.innerHTML = `
+        <button class="btn btn-icon btn-sm" style="color: var(--primary);" onclick="saveEditBP('${id}')" title="保存">
+            <i class="fa-solid fa-check"></i>
+        </button>
+        <button class="btn btn-icon btn-sm text-muted" onclick="renderBPList()" title="キャンセル">
+            <i class="fa-solid fa-xmark"></i>
+        </button>
+    `;
+    
+    document.getElementById(`edit-bp-${id}`).focus();
+};
+
+window.saveEditBP = function(id) {
+    const bp = allBPs.find(b => b.id === id);
+    if (!bp) return;
+    
+    const inputEl = document.getElementById(`edit-bp-${id}`);
+    if (inputEl) {
+        const newName = inputEl.value.trim();
+        if (newName !== '' && newName !== bp.name) {
+            bp.name = newName;
+            saveBPsToServer();
+        } else {
+            renderBPList();
+        }
+    }
+};
+
+function showConfirmModal(message, onConfirm) {
+    const modal = document.getElementById('modal-confirm');
+    document.getElementById('confirm-message').textContent = message;
+    modal.classList.add('show');
+    
+    const btnOk = document.getElementById('btn-confirm-ok');
+    const btnCancel = document.getElementById('btn-confirm-cancel');
+    
+    const newBtnOk = btnOk.cloneNode(true);
+    const newBtnCancel = btnCancel.cloneNode(true);
+    btnOk.parentNode.replaceChild(newBtnOk, btnOk);
+    btnCancel.parentNode.replaceChild(newBtnCancel, btnCancel);
+    
+    newBtnOk.addEventListener('click', () => {
+        modal.classList.remove('show');
+        onConfirm();
+    });
+    
+    newBtnCancel.addEventListener('click', () => {
+        modal.classList.remove('show');
+    });
+}
+
+window.deleteBP = function(id) {
+    showConfirmModal('この支払先を削除（非アクティブ化）しますか？', () => {
+        const bp = allBPs.find(b => b.id === id);
+        if (bp) {
+            bp.delDate = new Date().toISOString().split('T')[0];
+            saveBPsToServer();
+        }
+    });
+};
+
+window.restoreBP = function(id) {
+    showConfirmModal('この支払先を復元しますか？', () => {
+        const bp = allBPs.find(b => b.id === id);
+        if (bp) {
+            bp.delDate = '';
+            saveBPsToServer();
+        }
+    });
+};
+
+function populateBPSelect() {
+    const selectNewBp = document.getElementById('select-new-bp');
+    if (selectNewBp) {
+        selectNewBp.innerHTML = '';
+        allBPs.forEach(bp => {
+            if (bp.delDate === '') {
+                const option = document.createElement('option');
+                option.value = bp.name;
+                option.textContent = bp.name;
+                selectNewBp.appendChild(option);
+            }
+        });
+    }
+}
+
+// Event Listeners
+dateFields.forEach(field => {
+    document.getElementById(field.id).addEventListener('change', updateTimeline);
+});
+
+if (document.getElementById('btn-detail-cancel')) {
+    document.getElementById('btn-detail-cancel').addEventListener('click', () => {
+        document.querySelector('[data-target="page-list"]').click();
+    });
+}
+
+if (document.getElementById('btn-detail-save')) {
+    document.getElementById('btn-detail-save').addEventListener('click', () => {
+        // 現在の入力値をcurrentProjectに反映
+        currentProject.name = document.getElementById('dt-name').value;
+        currentProject.status = document.getElementById('dt-status').value;
+        currentProject.newOrMod = document.getElementById('dt-new-or-mod').value;
+        currentProject.investClass = document.getElementById('dt-invest-class').value;
+        currentProject.investTarget = document.getElementById('dt-invest-target').value;
+        currentProject.effectTarget = document.getElementById('dt-effect-target').value;
+        currentProject.summary = document.getElementById('dt-summary').value;
+        currentProject.costCode = document.getElementById('dt-cost-code').value;
+        currentProject.approvalNo = document.getElementById('dt-approval-no').value;
+        currentProject.owner = document.getElementById('dt-owner').value;
+        currentProject.generalPm = document.getElementById('dt-general-pm').value;
+        currentProject.planPerson = document.getElementById('dt-plan-person').value;
+        currentProject.devPerson = document.getElementById('dt-dev-person').value;
+        currentProject.planStart = document.getElementById('dt-plan-start').value;
+        currentProject.devApproval = document.getElementById('dt-dev-approval').value;
+        currentProject.devStart = document.getElementById('dt-dev-start').value;
+        currentProject.release = document.getElementById('dt-release').value;
+        currentProject.depreciation = document.getElementById('dt-depreciation').value;
+        currentProject.qualityEffect = document.getElementById('dt-quality-effect').value;
+        
+        const btn = document.getElementById('btn-detail-save');
+        btn.disabled = true;
+        btn.textContent = '保存中...';
+
+        google.script.run
+            .withSuccessHandler((newNo) => {
+                alert('保存しました。No: ' + newNo);
+                btn.disabled = false;
+                btn.textContent = '保存';
+                // 一覧を再取得して画面を更新
+                google.script.run
+                    .withSuccessHandler((data) => {
+                        allProjects = data;
+                        renderProjectList();
+                        document.querySelector('[data-target="page-list"]').click();
+                    })
+                    .getProjects();
+            })
+            .withFailureHandler((err) => {
+                alert('保存に失敗しました: ' + err.message);
+                btn.disabled = false;
+                btn.textContent = '保存';
+            })
+            .saveProject(currentProject);
+    });
+}
+
+if (document.getElementById('btn-new-project')) {
+    document.getElementById('btn-new-project').addEventListener('click', () => {
+        openDetail(null);
+    });
+}
+
+// Add Sub-table rows (Global Buttons)
+if (document.getElementById('btn-add-monthly')) {
+    document.getElementById('btn-add-monthly').addEventListener('click', () => {
+        if (!currentProject) return;
+        const selectNewBp = document.getElementById('select-new-bp');
+        const bpName = selectNewBp.value;
+        if (bpName) {
+            // 重複チェックは行わず、選択された支払先を新規行として追加
+            currentProject.monthlyCosts.push({
+                yyyymm: '',
+                bpName: bpName,
+                contractType: '',
+                budget: 0, prospect: 0, actual: 0
+            });
+            renderSubTables(currentProject);
+        } else {
+            alert('支払先を選択してください。');
+        }
+    });
+}
+
+if (document.getElementById('btn-add-investment')) {
+    document.getElementById('btn-add-investment').addEventListener('click', () => {
+        if (!currentProject) return;
+        currentProject.investments.push({
+            code: '',
+            capex: 0, initCost: 0, runCost: 0
+        });
+        renderSubTables(currentProject);
+    });
+}
+
+if (document.getElementById('btn-add-bp')) {
+    document.getElementById('btn-add-bp').addEventListener('click', () => {
+        const bpName = prompt('追加する新しい支払先名を入力してください:');
+        if (bpName && bpName.trim() !== '') {
+            const newId = 'BP-' + String(allBPs.length + 1).padStart(3, '0');
+            const today = new Date().toISOString().split('T')[0];
+            allBPs.push({ id: newId, name: bpName.trim(), addDate: today, delDate: '' });
+            saveBPsToServer();
+        }
+    });
+}
+
+// Modal Events
+if (document.getElementById('btn-open-effect-modal')) {
+    document.getElementById('btn-open-effect-modal').addEventListener('click', openEffectModal);
+    document.getElementById('btn-close-effect').addEventListener('click', closeEffectModal);
+    document.getElementById('btn-cancel-effect').addEventListener('click', closeEffectModal);
+    document.getElementById('btn-add-effect-year').addEventListener('click', addEffectYear);
+    document.getElementById('btn-save-effect').addEventListener('click', saveEffects);
+}
+
+// Initialize
+document.addEventListener('DOMContentLoaded', () => {
+    // マスターデータの取得と反映
+    google.script.run
+        .withSuccessHandler((masterData) => {
+            const elClass = document.getElementById('dt-invest-class');
+            if (elClass) {
+                masterData.investClasses.forEach(c => {
+                    const opt = document.createElement('option');
+                    opt.value = c;
+                    opt.textContent = c;
+                    elClass.appendChild(opt);
+                });
+            }
+            const elInvest = document.getElementById('dt-invest-target');
+            if (elInvest) {
+                masterData.products.forEach(p => {
+                    const opt = document.createElement('option');
+                    opt.value = p;
+                    opt.textContent = p;
+                    elInvest.appendChild(opt);
+                });
+            }
+            const elEffect = document.getElementById('dt-effect-target');
+            if (elEffect) {
+                masterData.products.forEach(p => {
+                    const opt = document.createElement('option');
+                    opt.value = p;
+                    opt.textContent = p;
+                    elEffect.appendChild(opt);
+                });
+            }
+        })
+        .getMasterData();
+
+    // 案件一覧 / 詳細画面の初期化
+    if (document.getElementById('table-list')) {
+        // サーバーから案件データを取得
+        google.script.run
+            .withSuccessHandler((data) => {
+                allProjects = data;
+                renderProjectList();
+                if (typeof initDashboard === 'function') initDashboard();
+            })
+            .getProjects();
+
+        // サーバーからBPデータを取得
+        google.script.run
+            .withSuccessHandler((data) => {
+                allBPs = data;
+                populateBPSelect();
+            })
+            .getBPs();
+
+        // 初期画面としてリストを表示（index.htmlの場合）
+        const navList = document.querySelector('[data-target="page-list"]');
+        if (navList) navList.click();
+    }
+    
+    // 支払先登録画面の初期化
+    if (document.getElementById('table-bp')) {
+        google.script.run
+            .withSuccessHandler((data) => {
+                allBPs = data;
+                renderBPList();
+            })
+            .getBPs();
+    }
+});
+</script>

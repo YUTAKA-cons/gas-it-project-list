@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>CIOダッシュボード - システム開発案件管理</title>
+    <!-- Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <!-- Chart.js -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- CSS -->
+    <link rel="stylesheet" href="./css/style.css">
+</head>
+<body>
+    <div class="app-container">
+        <!-- Sidebar Navigation -->
+        <aside class="sidebar">
+            <div class="sidebar-header">
+                <div class="logo">
+                    <i class="fa-solid fa-layer-group"></i>
+                    <span>Project Manager</span>
+                </div>
+            </div>
+            <nav class="sidebar-nav">
+                <ul id="nav-menu">
+                    <li class="active">
+                        <a href="dashboard.html" class="nav-link">
+                            <i class="fa-solid fa-chart-pie"></i>
+                            <span>ダッシュボード</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="index.html" class="nav-link">
+                            <i class="fa-solid fa-table-list"></i>
+                            <span>案件一覧</span>
+                        </a>
+                    </li>
+                    <li>
+                        <a href="bp.html" class="nav-link">
+                            <i class="fa-solid fa-building-user"></i>
+                            <span>支払先登録</span>
+                        </a>
+                    </li>
+                </ul>
+            </nav>
+            <div class="sidebar-footer">
+                <div class="user-info">
+                    <div class="avatar"><i class="fa-solid fa-user"></i></div>
+                    <div class="user-name">Guest User</div>
+                </div>
+            </div>
+        </aside>
+
+        <!-- Main Content -->
+        <main class="main-content">
+            <header class="topbar">
+                <div class="flex items-center gap-4">
+                    <button id="btn-menu" class="btn btn-icon d-lg-none"><i class="fa-solid fa-bars"></i></button>
+                    <h1 id="page-title">経営ダッシュボード</h1>
+                </div>
+                <div class="topbar-actions">
+                    <button class="btn btn-icon"><i class="fa-regular fa-bell"></i></button>
+                </div>
+            </header>
+
+            <div class="content-area">
+                <div id="page-dashboard" class="page active">
+                    
+                    <!-- KPI Cards -->
+                    <div class="dashboard-kpi-row">
+                        <div class="kpi-card">
+                            <div class="kpi-title">進行中案件数</div>
+                            <div class="kpi-value" id="kpi-active-projects">-</div>
+                            <div class="kpi-sub" id="kpi-total-projects">全 - 案件中</div>
+                        </div>
+                        <div class="kpi-card">
+                            <div class="kpi-title">今年度 IT投資総額</div>
+                            <div class="kpi-value" id="kpi-total-investment">-</div>
+                            <div class="kpi-sub">千円</div>
+                        </div>
+                        <div class="kpi-card">
+                            <div class="kpi-title">見込み定量効果 (利益増+コスト削減)</div>
+                            <div class="kpi-value text-green" id="kpi-total-effect">-</div>
+                            <div class="kpi-sub">千円 / 年</div>
+                        </div>
+                    </div>
+
+                    <!-- Charts -->
+                    <div class="dashboard-chart-row">
+                        <div class="card glass chart-card">
+                            <h3 class="section-title">IT投資ポートフォリオ</h3>
+                            <div class="chart-container">
+                                <canvas id="chart-portfolio"></canvas>
+                            </div>
+                        </div>
+                        <div class="card glass chart-card">
+                            <h3 class="section-title">ステータス分布</h3>
+                            <div class="chart-container">
+                                <canvas id="chart-status"></canvas>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Important Projects List -->
+                    <div class="card glass mt-6">
+                        <h3 class="section-title">注目案件 (投資額TOP5)</h3>
+                        <div class="table-responsive">
+                            <table class="data-table" id="table-top-projects">
+                                <thead>
+                                    <tr>
+                                        <th>案件ID</th>
+                                        <th>ステータス</th>
+                                        <th>案件名</th>
+                                        <th>投資分類</th>
+                                        <th>今年度予算(千円)</th>
+                                        <th>見込み効果(千円)</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <!-- JSで動的生成 -->
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                </div>
+            </div>
+        </main>
+    </div>
+    
+    <!-- Scripts -->
+    <script src="./js/app.js"></script>
+    <script src="./js/dashboard.js"></script>
+</body>
+</html>
